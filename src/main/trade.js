@@ -12,7 +12,13 @@ import { errorLog, infoLog} from './log';
 import axios from './request';
 // simnow hanzhe
 const eventType = new Set();
-function recordAction(url, data, time){
+function recordAction(path, vtpUserId, futureId, data, time){
+    const validId = /^[1-9]\d*$/;
+    if(!validId.test(String(vtpUserId)) || !validId.test(String(futureId))){
+        errorLog(`订单上报跳过 ${path}，缺少有效的管理端 ID`)
+        return
+    }
+
     let _data = {}
     for(let key in data){
         _data[key.charAt(0).toLowerCase() + key.slice(1)] = data[key]
@@ -22,18 +28,26 @@ function recordAction(url, data, time){
         _data.quotTm = +new Date(current.toLocaleDateString() +' '+ time)
     }
     _data.localTm = +current
-    url = url + (data.UserID || data.InvestorID);
-    console.log(url, _data)
     axios({
         method: 'POST',
         data: _data,
-        url
+        url: `${path}/${vtpUserId}/${futureId}`
+    }).then(({status, data: result}) => {
+        if(!result || result.code !== 'REQ_SUCCESS'){
+            const code = result ? result.code : '-'
+            errorLog(`订单上报失败 ${path}，HTTP=${status}，code=${code}`)
+        }
+    }).catch(err => {
+        const status = err.response ? err.response.status : '-'
+        errorLog(`订单上报失败 ${path}，HTTP=${status}，code=${err.code || '-'}`)
     })
 }
 
 class Trade {
     constructor(options){
       
+        this.userId = options.userId
+        this.futureId = options.id
         this.init(options)
       
        
@@ -72,7 +86,6 @@ class Trade {
         m_AppId = "simnow_client_test",
         m_AuthCode = "0000000000000000",
         instruments,
-        userId,
         idol,
         tradeProxyCode = 1
     }){
@@ -87,7 +100,6 @@ class Trade {
         this.m_PassWord = m_PassWord;
         this.m_AccountId = m_AccountId;
         this.tasks =[];
-        this.userId = userId
         this.needrecord = idol;
         let _trader;
         switch(tradeProxyCode){
@@ -242,9 +254,9 @@ class Trade {
             console.log(`${event} ---- receive`, this.needrecord, this.startTrader);
             if(this.needrecord && this.startTrader){
                 if(event === 'rtnTrade'){
-                    recordAction(`/order/rtn/trade/${this.userId}/`, args[0])
+                    recordAction('/order/rtn/trade', this.userId, this.futureId, args[0])
                 }else if(event === 'rtnOrder'){
-                    recordAction(`/order/rtn/order/${this.userId}/`, args[0])
+                    recordAction('/order/rtn/order', this.userId, this.futureId, args[0])
                 }
             }
             this.emitter.emit(event, ...args);
@@ -372,7 +384,7 @@ class Trade {
           };
           console.log(insertOrder);
           if(this.needrecord){
-            recordAction(`/order/insert/${this.userId}/`, insertOrder, time)
+            recordAction('/order/insert', this.userId, this.futureId, insertOrder, time)
             }
             if(ExchangeID === 'CFFEX'){
                 while(volumeTotalOriginal){
@@ -428,7 +440,7 @@ class Trade {
                 }
                 console.log(cancelOrder);
                 if(this.needrecord){
-                    recordAction(`/order/action/${this.userId}/`, cancelOrder, time)
+                    recordAction('/order/action', this.userId, this.futureId, cancelOrder, time)
                 }
                 this.send('reqOrderAction',cancelOrder, function(field){
                     count++
